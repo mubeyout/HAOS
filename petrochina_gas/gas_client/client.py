@@ -57,6 +57,21 @@ from .const import (
     DATA_RATE_ITEM_INFO,
 )
 from .models import GasAccount, LadderPricing, CSGAPIError
+import time
+from datetime import datetime, timedelta
+
+# ===== 2026-11 燃气云平台升级: 零售端(gas-hall-v2)链路 =====
+# 旧 /api/v1/{open,close}/recharge 数据接口已失效。新链路(免微信):
+#   旧系统token -> /api/v1/open/crossAuth/generateAuthCode(targetSystem=gas-hall-v2)
+#   -> /retail/hallauth/hallAuth/ssoLogin(authCode) -> Bearer access_token(12h)
+API_CROSS_AUTH = "/api/v1/open/crossAuth/generateAuthCode"
+API_RETAIL_SSO_LOGIN = "/retail/hallauth/hallAuth/ssoLogin"
+API_RETAIL_DEBT = "/retail/preservice/gasFeePay/getDebt4Wsyyt"
+API_RETAIL_DEFAULT_USER_CODE = "/retail/hall/close/userCodeBind/getDefaultUserCode"
+API_RETAIL_DAYS = "/retail/hall/close/smartMeterGasRecords/smartMeterGasDaysRecords"
+API_RETAIL_MONTHS = "/retail/hall/close/smartMeterGasRecords/smartMeterGasMonthsRecords"
+API_RETAIL_RECHARGE_LIST = "/retail/hall/close/recharge/getRechargeList"
+API_RETAIL_CALC_LINE = "/retail/hall/close/smartMeterGasRecords/getCalculateBillLine"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -90,6 +105,13 @@ class GasHttpClient:
 
         # 缓存 AES 密钥（用于密码登录）
         self._cached_aes_key: Optional[str] = None
+
+        # 2026-11 零售端（gas-hall-v2）链路状态
+        self._retail_token: Optional[str] = None
+        self._retail_token_exp: float = 0.0
+        self._retail_binding: Optional[dict] = None
+        self._retail_ou_id: Optional[int] = None
+        self._last_owe_amount: float = 0.0
 
         # 设置默认请求头
         self._session.headers.update({
@@ -800,6 +822,139 @@ class GasHttpClient:
             _LOGGER.debug(traceback.format_exc())
             return False
 
+    def _retail_bootstrap(self, force: bool = False) -> bool:
+        """2026-11 平台升级：用旧系统 token 换零售端(gas-hall-v2) access_token（免微信）"""
+        if not force and self._retail_token and time.time() < self._retail_token_exp - 300:
+            return True
+        if not self._token:
+            _LOGGER.error("retail_bootstrap: 无旧系统 token")
+            return False
+        mdm = self._mdm_code or "9AH1"
+        try:
+            r = self._session.post(
+                f"{API_BASE}{API_CROSS_AUTH}",
+                json={"targetSystem": "gas-hall-v2", "targetPath": ""},
+                headers={"token": self._token},
+                cookies={"X-Mdm-Code": mdm},
+                timeout=30,
+            )
+            r.raise_for_status()
+            auth_code = (r.json().get(FIELD_DATA) or {}).get("authCode")
+            if not auth_code:
+                _LOGGER.error(f"retail_bootstrap: crossAuth 未返回 authCode: {r.text[:200]}")
+                return False
+            r2 = self._session.post(
+                f"{API_BASE}{API_RETAIL_SSO_LOGIN}",
+                json={"authCode": auth_code, "mdmCode": mdm},
+                cookies={"X-Mdm-Code": mdm},
+                timeout=30,
+            )
+            r2.raise_for_status()
+            data = (r2.json() or {}).get(FIELD_DATA) or {}
+            token = data.get("access_token")
+            if not token:
+                _LOGGER.error(f"retail_bootstrap: ssoLogin 未返回 access_token: {r2.text[:200]}")
+                return False
+            self._retail_token = token
+            try:
+                expires_in_min = float(data.get("expires_in") or 720)
+            except (TypeError, ValueError):
+                expires_in_min = 720.0
+            self._retail_token_exp = time.time() + expires_in_min * 60
+            _LOGGER.info("retail_bootstrap: 零售端 token 铸造成功")
+            return True
+        except Exception as err:
+            _LOGGER.error(f"retail_bootstrap 失败: {err}")
+            return False
+
+    def _retail_user_binding(self) -> dict:
+        """零售端默认户号绑定（badgeMnb/accountId/ouId），带缓存"""
+        if self._retail_binding:
+            return self._retail_binding
+        if not self._retail_bootstrap():
+            return {}
+        mdm = self._mdm_code or "9AH1"
+        try:
+            r = self._session.get(
+                f"{API_BASE}{API_RETAIL_DEFAULT_USER_CODE}",
+                params={"mdmOuId": self._retail_ou_id or 128400},
+                headers={"Authorization": f"Bearer {self._retail_token}"},
+                cookies={"X-Mdm-Code": mdm},
+                timeout=30,
+            )
+            r.raise_for_status()
+            data = (r.json() or {}).get(FIELD_DATA) or {}
+            if data.get("customerCode"):
+                self._retail_binding = data
+                if data.get("mdmOuId"):
+                    try:
+                        self._retail_ou_id = int(data.get("mdmOuId"))
+                    except (TypeError, ValueError):
+                        pass
+                if data.get("mdmCode"):
+                    self._mdm_code = data.get("mdmCode")
+                return data
+            _LOGGER.warning(f"retail_user_binding: 未获取到绑定: {r.text[:200]}")
+        except Exception as err:
+            _LOGGER.error(f"retail_user_binding 失败: {err}")
+        return {}
+
+    def _retail_request(self, url: str, method: str = "GET", params: Optional[dict] = None,
+                        json_data: Optional[dict] = None):
+        """零售端统一请求：自动 bootstrap；401/403 强制重铸重试一次"""
+        if not self._retail_bootstrap():
+            return None
+        mdm = self._mdm_code or "9AH1"
+
+        def _go():
+            return self._session.request(
+                method,
+                f"{API_BASE}{url}",
+                params=params,
+                json=json_data,
+                headers={"Authorization": f"Bearer {self._retail_token}"},
+                cookies={"X-Mdm-Code": mdm},
+                timeout=60,
+            )
+
+        try:
+            r = _go()
+            if r.status_code in (401, 403) and self._retail_bootstrap(force=True):
+                r = _go()
+            r.raise_for_status()
+            j = r.json()
+            if str(j.get("code")) == "200":
+                return j.get(FIELD_DATA)
+            _LOGGER.warning(f"retail {url} 业务失败: {str(j)[:200]}")
+            return None
+        except Exception as err:
+            _LOGGER.error(f"retail 请求失败 {url}: {err}")
+            return None
+
+    def _retail_days_records(self, days: int):
+        """零售端日粒度记录（按日期降序，最新在前）"""
+        binding = self._retail_user_binding()
+        end = datetime.now()
+        begin = end - timedelta(days=days)
+        data = self._retail_request(
+            API_RETAIL_DAYS,
+            method="POST",
+            json_data={
+                "mdmCode": self._mdm_code or "9AH1",
+                "pageNumber": 1,
+                "pageSize": 99999,
+                "badgeNumber": (binding or {}).get("badgeMnb", ""),
+                "customerCode": (binding or {}).get("customerCode", "") or self.user_code,
+                "beginDate": begin.strftime("%Y-%m-%d"),
+                "endDate": end.strftime("%Y-%m-%d"),
+            },
+        )
+        if data is None:
+            return None
+        if isinstance(data, dict):
+            data = data.get("rows") or []
+        return sorted(data, key=lambda r: str(r.get("gasYearMonth", "")), reverse=True)
+
     def get_user_code_list(self) -> Optional[list]:
         """
         获取账户绑定的所有户号列表（需要登录）
@@ -828,56 +983,33 @@ class GasHttpClient:
         return result.get("data", [])
 
     def get_user_debt(self) -> Optional[GasAccount]:
-        """
-        查询用户余额
-
-        Returns:
-            包含余额等信息的字典
-        """
-        # 如果有 token，使用 close API 获取完整数据（包括 userCodeList）
-        if self._token:
-            url = API_GET_USER_DEBT_AUTH
-        else:
-            url = API_GET_USER_DEBT
-
-        data = {
-            PARAM_CID: self.cid,
-            PARAM_USER_CODE: self.user_code,
-            PARAM_TERMINAL_TYPE: self.terminal_type,
-        }
-
-        # 如果有 token，使用认证请求以获取完整的 userCodeList
-        requires_auth = bool(self._token)
-
-        _LOGGER.info(f"Querying user debt: {self.user_code}")
-        response = self._make_request(url, data=data, requires_auth=requires_auth)
-        result = self._parse_response(response)
-
-        if "error" in result:
-            _LOGGER.error(f"Failed to get user debt: {result['error']}")
+        """查询用户余额（2026-11 零售端链路：getDebt4Wsyyt）"""
+        self._retail_user_binding()
+        data = self._retail_request(
+            API_RETAIL_DEBT,
+            params={"userCode": self.user_code, "mdmCode": self._mdm_code or "9AH1"},
+        )
+        if not data:
+            _LOGGER.error("get_user_debt: 零售端接口无数据")
             return None
 
-        account_data = result
+        try:
+            self._last_owe_amount = float(data.get("oweAmount", 0) or 0)
+        except (TypeError, ValueError):
+            self._last_owe_amount = 0.0
 
-        # 提取 userCodeId（从 userCodeList）
-        user_code_id = None
-        user_code_list = account_data.get("userCodeList", [])
-        if user_code_list and len(user_code_list) > 0:
-            user_code_id = str(user_code_list[0].get("id", ""))
-            # 缓存到实例变量中供后续使用
-            self._user_code_id = user_code_id
-
+        user_code_id = data.get("daId")
         return GasAccount(
-            account_id=account_data.get(DATA_ACCOUNT_ID, ""),
-            user_code=account_data.get(PARAM_USER_CODE, self.user_code),
-            customer_name=account_data.get(DATA_CUSTOMER_NAME, ""),
-            address=account_data.get(DATA_ADDRESS, ""),
-            remote_meter_balance=float(account_data.get(DATA_REMOTE_METER_BALANCE, 0)),
-            meter_type=account_data.get(DATA_METER_TYPE, ""),
-            mdm_code=account_data.get(DATA_MDM_CODE, ""),
-            reading_last_time=account_data.get(DATA_READING_LAST_TIME, ""),
-            remote_meter_last_communication_time=account_data.get(DATA_REMOTE_METER_LAST_COMMUNICATION_TIME, ""),
-            user_code_id=user_code_id,
+            account_id=str(data.get(DATA_ACCOUNT_ID, "") or ""),
+            user_code=str(data.get(PARAM_USER_CODE, self.user_code) or self.user_code),
+            customer_name=data.get(DATA_CUSTOMER_NAME, "") or "",
+            address=data.get(DATA_ADDRESS, "") or "",
+            remote_meter_balance=float(data.get(DATA_REMOTE_METER_BALANCE, 0) or 0),
+            meter_type=str(data.get(DATA_METER_TYPE, "") or ""),
+            mdm_code=str(data.get(DATA_MDM_CODE, "") or self._mdm_code or "9AH1"),
+            reading_last_time=str(data.get(DATA_READING_LAST_TIME, "") or ""),
+            remote_meter_last_communication_time=str(data.get(DATA_REMOTE_METER_LAST_COMMUNICATION_TIME, "") or ""),
+            user_code_id=str(user_code_id) if user_code_id is not None else None,
         )
 
     def get_customer_info(self) -> Optional[GasAccount]:
@@ -911,96 +1043,28 @@ class GasHttpClient:
         return self.get_user_debt()
 
     def get_meter_reading(self, days: int = 30) -> Optional[list]:
-        """
-        查询表计读数（需要认证）
-
-        Args:
-            days: 查询天数（默认30天）
-
-        Returns:
-            表计读数列表，每个元素包含日期、读数、用量等
-        """
-        if not self.is_logged_in():
-            _LOGGER.error("Not logged in. Please login first.")
+        """查询表计读数（2026-11 零售端链路：smartMeterGasDaysRecords）"""
+        records = self._retail_days_records(days)
+        if records is None:
             return None
-
-        # 使用新的URL格式: /api/v1/close/recharge/smartMeterGasDaysRecords/{mdmCode}/{userCode}
-        mdm_code = self._mdm_code or "9AH1"
-        url = f"/api/v1/close/recharge/smartMeterGasDaysRecords/{mdm_code}/{self.user_code}"
-        data = {}
-
-        _LOGGER.info(f"Querying meter reading ({days} days): {self.user_code}")
-        response = self._make_request(url, data=data, requires_auth=True)
-        result = self._parse_response(response)
-
-        if "error" in result:
-            _LOGGER.error(f"Failed to get meter reading: {result['error']}")
-            return None
-
-        # 解析返回数据
-        # 注意：API 返回的字段是 recordsInfo，不是 smartMeterGasDaysRecords
-        account_data = result
-        if account_data:
-            return [{
-                "date": record.get("gasYear", "")[:10],  # gasYear 实际是日期
-                "reading": float(record.get("gasFee", 0)),  # gasFee 实际是表读数
-                "volume": float(record.get("gasVolume", 0)),
-                "cost": 0,  # API 没有返回费用
-            } for record in account_data.get("recordsInfo", [])]
-        return []
+        return [{
+            "date": (r.get("gasYearMonth", "") or "")[:10],
+            "reading": float(r.get("gasFeeOrReading", 0) or 0),
+            "volume": float(r.get("gasVolume", 0) or 0),
+            "cost": 0,
+        } for r in records]
 
     def get_daily_usage(self, days: int = 30) -> Optional[dict]:
-        """
-        查询每日用气量统计（需要认证）
-
-        Args:
-            days: 查询天数（默认30天）
-
-        Returns:
-            包含每日用气量统计的字典
-        """
-        if not self.is_logged_in():
-            _LOGGER.error("Not logged in. Please login first.")
+        """查询每日用气量统计（2026-11 零售端链路）"""
+        records = self._retail_days_records(days)
+        if records is None:
             return None
-
-        mdm_code = self._mdm_code or "9AH1"
-        url = f"/api/v1/close/recharge/smartMeterGasDaysRecords/{mdm_code}/{self.user_code}"
-        data = {}
-
-        _LOGGER.info(f"Querying daily usage ({days} days): {self.user_code}")
-        response = self._make_request(url, data=data, requires_auth=True)
-
-        # 调试：记录响应状态码
-        _LOGGER.debug(f"Daily usage response status: {response.status_code}")
-
-        result = self._parse_response(response)
-
-        # 调试：记录返回的原始数据
-        _LOGGER.debug(f"Daily usage API response keys: {list(result.keys()) if result else 'None'}")
-        _LOGGER.debug(f"recordsInfo found: {'recordsInfo' in result if result else 'N/A'}")
-        if result and "recordsInfo" in result:
-            records_count = len(result.get("recordsInfo", []))
-            _LOGGER.debug(f"Records count: {records_count}")
-            if records_count > 0:
-                _LOGGER.debug(f"First record: {result.get('recordsInfo', [])[0]}")
-
-        if "error" in result:
-            _LOGGER.error(f"Failed to get daily usage: {result['error']}")
-            return None
-
-        # 解析返回数据并汇总
-        # 注意：API 返回的字段是 recordsInfo，不是 smartMeterGasDaysRecords
-        daily_volumes = []
-        if result:
-            records = result.get("recordsInfo", [])
-            for record in records:
-                daily_volumes.append({
-                    "date": record.get("gasYear", "")[:10],  # gasYear 实际是日期 "2026/02/14"
-                    "volume": float(record.get("gasVolume", 0)),
-                    "cost": float(record.get("gasFee", 0)),  # gasFee 实际是表读数
-                    "reading": float(record.get("gasFee", 0)),  # 保存表读数
-                })
-
+        daily_volumes = [{
+            "date": (r.get("gasYearMonth", "") or "")[:10],
+            "volume": float(r.get("gasVolume", 0) or 0),
+            "cost": 0,
+            "reading": float(r.get("gasFeeOrReading", 0) or 0),
+        } for r in records]
         return {
             "daily_volumes": daily_volumes,
             "total_volume": sum(d["volume"] for d in daily_volumes),
@@ -1008,92 +1072,79 @@ class GasHttpClient:
         }
 
     def get_payment_records(self, page: int = 1, page_size: int = 10, user_code_id: str = "") -> Optional[dict]:
-        """
-        查询缴费记录（需要认证）
-
-        Args:
-            page: 页码（默认1）
-            page_size: 每页数量（默认10）
-            user_code_id: 用户代码ID（可选，如果不提供则使用缓存的值）
-
-        Returns:
-            缴费记录列表
-        """
-        if not self.is_logged_in():
-            _LOGGER.error("Not logged in. Please login first.")
+        """查询缴费记录（2026-11 零售端链路：getRechargeList）"""
+        binding = self._retail_user_binding()
+        account_id = (binding or {}).get("accountId", "")
+        if not account_id:
+            _LOGGER.error("get_payment_records: 缺少 accountId")
             return None
-
-        url = API_GET_PAYMENT_RECORDS
-        data = {
-            PARAM_CID: self.cid,
-            PARAM_PAGE_NUMBER: page,
-            PARAM_PAGE_SIZE: page_size,
-        }
-
-        # 使用传入的 user_code_id 或缓存的值
-        code_id = user_code_id or self._user_code_id
-        if code_id:
-            data[PARAM_USER_CODE_ID] = code_id
-        else:
-            _LOGGER.warning("userCodeId not available, payment records may fail")
-
-        _LOGGER.info(f"Querying payment records: {self.user_code}")
-        response = self._make_request(url, data=data, requires_auth=True)
-        result = self._parse_response(response)
-
-        if "error" in result:
-            _LOGGER.error(f"Failed to get payment records: {result['error']}")
+        data = self._retail_request(
+            API_RETAIL_RECHARGE_LIST,
+            params={
+                "accountId": account_id,
+                "mdmCode": self._retail_ou_id or (binding or {}).get("mdmOuId") or 128400,
+                "pageNum": page,
+                "pageSize": page_size,
+            },
+        )
+        if data is None:
             return None
-
-        return result
+        rows = data.get("rows") or [] if isinstance(data, dict) else (data or [])
+        records = [{
+            "payAmount": float(r.get("amount", 0) or 0),
+            "operationDate": r.get("createTime", "") or "",
+            "oweAmount": self._last_owe_amount,
+        } for r in rows]
+        return {"recordsInfoList": records}
 
     def get_monthly_usage(self, page: int = 1, page_size: int = 7, length_time_yqqs: str = "2") -> Optional[dict]:
-        """
-        查询月度用气量统计（需要认证）
-
-        Args:
-            page: 页码（默认1）
-            page_size: 每页数量（默认7）
-            length_time_yqqs: 查询时长（默认"2"）
-
-        Returns:
-            月度用气量和阶梯价格信息
-        """
-        if not self.is_logged_in():
-            _LOGGER.error("Not logged in. Please login first.")
+        """查询月度用气量统计（2026-11 零售端链路：MonthsRecords + CalcLine 阶梯）"""
+        binding = self._retail_user_binding()
+        end = datetime.now()
+        begin = end - timedelta(days=31 * max(page_size, 1))
+        data = self._retail_request(
+            API_RETAIL_MONTHS,
+            method="POST",
+            json_data={
+                "mdmCode": self._mdm_code or "9AH1",
+                "pageNumber": 1,
+                "pageSize": 99999,
+                "badgeNumber": (binding or {}).get("badgeMnb", ""),
+                "customerCode": (binding or {}).get("customerCode", "") or self.user_code,
+                "beginDate": begin.strftime("%Y-%m-%d"),
+                "endDate": end.strftime("%Y-%m-%d"),
+            },
+        )
+        if data is None:
             return None
+        if isinstance(data, dict):
+            data = data.get("rows") or []
+        records = sorted(data, key=lambda r: str(r.get("gasYearMonth", "")))
 
-        url = API_GET_MONTHLY_VOLUME
-        data = {
-            PARAM_CID: self.cid,
-            PARAM_USER_CODE: self.user_code,
-            PARAM_PAGE: page,
-            PARAM_PAGE_SIZE: page_size,
-            PARAM_LENGTH_TIME_YQQS: length_time_yqqs,
+        # 阶梯价格与年累计用量（getCalculateBillLine）
+        rate_item_info = []
+        total_volume = 0
+        account_id = (binding or {}).get("accountId", "")
+        if account_id:
+            calc = self._retail_request(API_RETAIL_CALC_LINE, params={"accountId": account_id})
+            if isinstance(calc, dict):
+                for item in calc.get("billCalculationLineDtoList") or []:
+                    rate_item_info.append({
+                        "rateName": item.get("rateItemName", ""),
+                        "price": item.get("price", "0"),
+                        "beginVolume": item.get("beginVolume", "0"),
+                        "endVolume": item.get("endVolume", "0"),
+                    })
+                try:
+                    total_volume = float(calc.get("accVolume", 0) or 0)
+                except (TypeError, ValueError):
+                    total_volume = 0
+
+        return {
+            "rateItemInfo": rate_item_info,
+            "recordsInfo": records,
+            "totalGasVolume": total_volume,
         }
-
-        _LOGGER.info(f"Querying monthly usage: {self.user_code}")
-        response = self._make_request(url, data=data, requires_auth=True)
-
-        # 解析 base64 响应
-        try:
-            content = response.content.decode('utf-8')
-            # 检查是否是 base64 编码
-            if content and not content.strip().startswith('{'):
-                decoded_bytes = base64.b64decode(content)
-                content = decoded_bytes.decode('utf-8')
-                result = json.loads(content)
-            else:
-                result = json.loads(content)
-
-            if result.get(FIELD_SUCCESS) or result.get(FIELD_SUCCESS_WITH_DATA):
-                return result.get(FIELD_DATA, {})
-            else:
-                _LOGGER.warning(f"API returned error: {result.get(FIELD_MESSAGE, result)}")
-                return {"error": result.get(FIELD_MESSAGE, "Unknown error")}
-        except Exception as err:
-            _LOGGER.error(f"Failed to parse monthly usage response: {err}")
-            return {"error": f"Parse error: {err}"}
 
     def get_ladder_pricing(self) -> Optional[dict]:
         """
