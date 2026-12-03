@@ -104,7 +104,10 @@ def apply_workday_type_defaults(user_input: dict[str, Any]) -> dict[str, Any]:
         user_input[CONF_ENABLE_WEEK_TYPE] = False
 
     # 大小周锚定：本周类型 → 大周开始日期（以本周一为基准反推）
+    # （“大周开始日期”已从界面移除，仅内部使用；无锚定且无历史值时默认大周）
     anchor = user_input.get(CONF_WEEK_TYPE_ANCHOR) or ""
+    if wd_type == WORKDAY_TYPE_ALTERNATING and not user_input.get(CONF_WEEK_TYPE_START_DATE):
+        anchor = anchor or "big"
     if wd_type == WORKDAY_TYPE_ALTERNATING and anchor in ("big", "small"):
         monday = today - timedelta(days=today.weekday())
         start = monday if anchor == "big" else monday - timedelta(days=7)
@@ -179,7 +182,6 @@ DATA_SCHEMA_OPT = vol.Schema(
             )
         ),
         vol.Optional(CONF_ENABLE_WEEK_TYPE, default=False): bool,
-        vol.Optional(CONF_WEEK_TYPE_START_DATE, default=""): TextSelector(),
         vol.Optional(CONF_IMPORTANT_DATES, default=""): TextSelector(),
     }
 )
