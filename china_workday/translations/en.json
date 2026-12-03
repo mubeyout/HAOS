@@ -23,7 +23,10 @@
           "workdays": "Days to include",
           "enable_week_type": "Enable week type",
           "week_type_start_date": "Week type start date",
-          "important_dates": "Important dates"
+          "important_dates": "Important dates",
+          "workday_type": "Workday type",
+          "week_type_anchor": "This week type (alternating anchor)",
+          "shift_start_date": "Shift cycle start date"
         },
         "data_description": {
           "add_holidays": "Add custom holidays as YYYY-MM-DD or as range using `,` as separator",
@@ -32,7 +35,10 @@
           "workdays": "Select which weekdays to include as possible workdays",
           "enable_week_type": "Enable week type mode (Big week: work on Saturday, Small week: rest on Saturday)",
           "week_type_start_date": "Start date for week type calculation, format: YYYY-MM-DD. From this date, odd weeks are Big weeks, even weeks are Small weeks",
-          "important_dates": "Important dates, format: date=name, separated by commas. E.g.: 01-01=New Year,05-20=Birthday,L01-01=Spring Festival (L prefix means lunar calendar)"
+          "important_dates": "Important dates, format: date=name, separated by commas. E.g.: 01-01=New Year,05-20=Birthday,L01-01=Spring Festival (L prefix means lunar calendar)",
+          "workday_type": "Choose a work schedule; workdays/excludes/alternating-weeks are configured automatically. Standard = Mon-Fri + makeup days (public holidays off); rest = public holidays & weekends (makeup days excluded)",
+          "week_type_anchor": "No need to type a start date: pick what this week is — rest Sat+Sun anchors a big week; rest Sun only anchors a small week. Converted automatically on save",
+          "shift_start_date": "Anchor date (YYYY-MM-DD) for the 4-day-3-shift cycle: 3 workdays then 1 rest day, repeating. Empty = today"
         },
         "description": "Set workday and holiday options for {name}"
       }
@@ -43,28 +49,68 @@
       "work_status": {
         "name": "Work status",
         "state_attributes": {
-          "is_china_holiday": { "name": "Is China holiday" },
-          "china_holiday_name": { "name": "China holiday name" },
-          "is_makeup_day": { "name": "Is makeup day" },
-          "week_type": { "name": "Week type" },
-          "next_workday": { "name": "Next workday" },
-          "days_until_next_workday": { "name": "Days until next workday" },
-          "next_restday": { "name": "Next restday" },
-          "days_until_next_restday": { "name": "Days until next restday" },
-          "workdays": { "name": "Workdays" },
-          "excludes": { "name": "Excludes" }
+          "is_china_holiday": {
+            "name": "Is China holiday"
+          },
+          "china_holiday_name": {
+            "name": "China holiday name"
+          },
+          "is_makeup_day": {
+            "name": "Is makeup day"
+          },
+          "week_type": {
+            "name": "Week type"
+          },
+          "next_workday": {
+            "name": "Next workday"
+          },
+          "days_until_next_workday": {
+            "name": "Days until next workday"
+          },
+          "next_restday": {
+            "name": "Next restday"
+          },
+          "days_until_next_restday": {
+            "name": "Days until next restday"
+          },
+          "workdays": {
+            "name": "Workdays"
+          },
+          "excludes": {
+            "name": "Excludes"
+          }
         }
       },
-      "next_china_holiday": { "name": "Next China holiday" },
-      "next_china_holiday_start": { "name": "Next China holiday start" },
-      "days_until_china_holiday": { "name": "Days until China holiday" },
-      "china_holiday_duration": { "name": "China holiday duration" },
-      "week_type": { "name": "Week type" },
-      "next_important_date": { "name": "Next important date" },
-      "next_important_date_name": { "name": "Next important date name" },
-      "days_until_important": { "name": "Days until important" },
-      "days_until_next_restday": { "name": "Days until next restday" },
-      "holiday_balance": { "name": "Holiday balance" }
+      "next_china_holiday": {
+        "name": "Next China holiday"
+      },
+      "next_china_holiday_start": {
+        "name": "Next China holiday start"
+      },
+      "days_until_china_holiday": {
+        "name": "Days until China holiday"
+      },
+      "china_holiday_duration": {
+        "name": "China holiday duration"
+      },
+      "week_type": {
+        "name": "Week type"
+      },
+      "next_important_date": {
+        "name": "Next important date"
+      },
+      "next_important_date_name": {
+        "name": "Next important date name"
+      },
+      "days_until_important": {
+        "name": "Days until important"
+      },
+      "days_until_next_restday": {
+        "name": "Days until next restday"
+      },
+      "holiday_balance": {
+        "name": "Holiday balance"
+      }
     }
   },
   "selector": {

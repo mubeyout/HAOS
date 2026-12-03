@@ -29,7 +29,10 @@ from .const import (
     CONF_ENABLE_WEEK_TYPE,
     CONF_EXCLUDES,
     CONF_IMPORTANT_DATES,
+    CONF_SHIFT_START_DATE,
+    CONF_WEEK_TYPE_ANCHOR,
     CONF_WEEK_TYPE_START_DATE,
+    CONF_WORKDAY_TYPE,
     CONF_WORKDAYS,
     DEFAULT_NAME,
     LOGGER,
@@ -45,6 +48,7 @@ from .const import (
     SENSOR_WORK_STATUS,
     STATE_RESTING,
     STATE_WORKING,
+    WORKDAY_TYPE_SHIFT,
 )
 from .entity import BaseWorkdayEntity
 
@@ -153,6 +157,14 @@ class WorkStatusSensor(BaseWorkdayEntity, SensorEntity):
         self._attr_unique_id = f"{entry_id}_{SENSOR_WORK_STATUS}"
         self._enable_week_type = enable_week_type
         self._week_type_start_date = week_type_start_date
+        self._workday_type = entry.options.get(CONF_WORKDAY_TYPE) or "standard"
+        self._shift_start = None
+        _shift_start_raw = entry.options.get(CONF_SHIFT_START_DATE) or ""
+        if self._workday_type == "shift_4_3" and _shift_start_raw:
+            try:
+                self._shift_start = date.fromisoformat(_shift_start_raw)
+            except ValueError:
+                self._shift_start = None
 
         if self._week_type_start_date:
             try:
@@ -181,6 +193,14 @@ class WorkStatusSensor(BaseWorkdayEntity, SensorEntity):
         if not is_workday and self.is_makeup_day(check_date):
             if "makeup_day" in self._workdays:
                 return True
+
+        # 轮班制 4天3班（4 天一循环：第1-3天上班，第4天休息；节假日/补班仍按基础规则）
+        if self._workday_type == WORKDAY_TYPE_SHIFT:
+            if self._shift_start is not None:
+                delta = (check_date - self._shift_start).days
+                if ((delta % 4) + 4) % 4 == 3:
+                    return False  # 轮班第 4 天休息
+            return is_workday
 
         # 大周小周
         if self._enable_week_type and self._start_date:

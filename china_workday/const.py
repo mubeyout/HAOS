@@ -23,6 +23,25 @@ CONF_ENABLE_WEEK_TYPE = "enable_week_type"
 CONF_WEEK_TYPE_START_DATE = "week_type_start_date"
 CONF_IMPORTANT_DATES = "important_dates"
 
+# 2026-12 工作日类型预设（老板 12-03 令）
+CONF_WORKDAY_TYPE = "workday_type"
+CONF_WEEK_TYPE_ANCHOR = "week_type_anchor"
+CONF_SHIFT_START_DATE = "shift_start_date"
+
+WORKDAY_TYPE_STANDARD = "standard"        # 法定工作日（双休：周一至周五+调休上班日；休法定节假日及周末）
+WORKDAY_TYPE_SINGLE_REST = "single_rest"  # 单休制(仅休周日)
+WORKDAY_TYPE_ALTERNATING = "alternating"  # 大小周制
+WORKDAY_TYPE_SHIFT = "shift_4_3"          # 轮班制 4天3班
+WORKDAY_TYPES = [
+    WORKDAY_TYPE_STANDARD,
+    WORKDAY_TYPE_SINGLE_REST,
+    WORKDAY_TYPE_ALTERNATING,
+    WORKDAY_TYPE_SHIFT,
+]
+WEEK_TYPE_ANCHOR_BIG = "big"    # 大小周制(本周休周六、日)
+WEEK_TYPE_ANCHOR_SMALL = "small" # 大小周制(本周休周日)
+WEEK_TYPE_ANCHORS = [WEEK_TYPE_ANCHOR_BIG, WEEK_TYPE_ANCHOR_SMALL]
+
 # By default, Monday - Friday are workdays
 DEFAULT_WORKDAYS = ["mon", "tue", "wed", "thu", "fri"]
 # By default, public holidays, Saturdays and Sundays are excluded from workdays

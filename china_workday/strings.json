@@ -23,7 +23,10 @@
           "workdays": "包含的工作日",
           "enable_week_type": "启用大周小周",
           "week_type_start_date": "大周开始日期",
-          "important_dates": "重要日期"
+          "important_dates": "重要日期",
+          "workday_type": "工作日类型",
+          "week_type_anchor": "本周类型（大小周锚定）",
+          "shift_start_date": "轮班开始日期"
         },
         "data_description": {
           "add_holidays": "添加自定义节假日，格式 YYYY-MM-DD 或使用 , 作为分隔符的范围",
@@ -32,7 +35,10 @@
           "workdays": "选择哪些工作日作为可能的工作日",
           "enable_week_type": "启用大周小周模式（大周周六工作，小周周六休息）",
           "week_type_start_date": "大周计算的开始日期，格式：YYYY-MM-DD。从此日期开始，奇数周为大周，偶数周为小周",
-          "important_dates": "重要日期，格式：日期=名称，用逗号分隔。例如：01-01=元旦,05-20=生日,L02-27=春节（支持农历，L开头）"
+          "important_dates": "重要日期，格式：日期=名称，用逗号分隔。例如：01-01=元旦,05-20=生日,L02-27=春节（支持农历，L开头）",
+          "workday_type": "选择作息制度，选择后自动配置工作日/排除日/大小周。法定工作日=周一至周五、调休上班日（法定节假日除外）；休息=法定节假日及周末（调休上班日除外）",
+          "week_type_anchor": "无需再手填“大周开始日期”：直接选本周是哪种——大小周制(本周休周六、日)=大周锚定；大小周制(本周休周日)=小周锚定。保存时自动换算基准日",
+          "shift_start_date": "轮班制锚定日（YYYY-MM-DD），从该日起 4 天一循环：第1-3天上班、第4天休息。留空默认今天"
         },
         "description": "为 {name} 设置工作日和节假日选项"
       }
@@ -43,28 +49,68 @@
       "work_status": {
         "name": "牛马状态",
         "state_attributes": {
-          "is_china_holiday": { "name": "是否为中国法定节假日" },
-          "china_holiday_name": { "name": "中国法定节假日名称" },
-          "is_makeup_day": { "name": "是否为补班日" },
-          "week_type": { "name": "周类型" },
-          "next_workday": { "name": "下一个工作日" },
-          "days_until_next_workday": { "name": "距离下一个工作日的天数" },
-          "next_restday": { "name": "下一个休息日" },
-          "days_until_next_restday": { "name": "距离下一个休息日的天数" },
-          "workdays": { "name": "工作日" },
-          "excludes": { "name": "排除日" }
+          "is_china_holiday": {
+            "name": "是否为中国法定节假日"
+          },
+          "china_holiday_name": {
+            "name": "中国法定节假日名称"
+          },
+          "is_makeup_day": {
+            "name": "是否为补班日"
+          },
+          "week_type": {
+            "name": "周类型"
+          },
+          "next_workday": {
+            "name": "下一个工作日"
+          },
+          "days_until_next_workday": {
+            "name": "距离下一个工作日的天数"
+          },
+          "next_restday": {
+            "name": "下一个休息日"
+          },
+          "days_until_next_restday": {
+            "name": "距离下一个休息日的天数"
+          },
+          "workdays": {
+            "name": "工作日"
+          },
+          "excludes": {
+            "name": "排除日"
+          }
         }
       },
-      "next_china_holiday": { "name": "下个法定节假日" },
-      "next_china_holiday_start": { "name": "下个法定节假日开始时间" },
-      "days_until_china_holiday": { "name": "距离下个法定节假日" },
-      "china_holiday_duration": { "name": "下个法定节假日时长" },
-      "week_type": { "name": "本周类型" },
-      "next_important_date": { "name": "下个重要日" },
-      "next_important_date_name": { "name": "下个重要日名称" },
-      "days_until_important": { "name": "距离下个重要日" },
-      "days_until_next_restday": { "name": "距离下个休息日" },
-      "holiday_balance": { "name": "假期余额" }
+      "next_china_holiday": {
+        "name": "下个法定节假日"
+      },
+      "next_china_holiday_start": {
+        "name": "下个法定节假日开始时间"
+      },
+      "days_until_china_holiday": {
+        "name": "距离下个法定节假日"
+      },
+      "china_holiday_duration": {
+        "name": "下个法定节假日时长"
+      },
+      "week_type": {
+        "name": "本周类型"
+      },
+      "next_important_date": {
+        "name": "下个重要日"
+      },
+      "next_important_date_name": {
+        "name": "下个重要日名称"
+      },
+      "days_until_important": {
+        "name": "距离下个重要日"
+      },
+      "days_until_next_restday": {
+        "name": "距离下个休息日"
+      },
+      "holiday_balance": {
+        "name": "假期余额"
+      }
     }
   },
   "selector": {
