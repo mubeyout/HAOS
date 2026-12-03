@@ -391,7 +391,6 @@ class GasAddressSensor(GasBaseSensor):
 class GasMeterReadingSensor(GasBaseSensor):
     """最近表读数传感器"""
     _attr_icon = "mdi:gauge"
-    _attr_device_class = SensorDeviceClass.GAS
 
     def __init__(
         self,
@@ -483,7 +482,6 @@ class GasLastPaymentDateSensor(GasBaseSensor):
 class GasMonthlyVolumeSensor(GasBaseSensor):
     """上月用气量传感器"""
     _attr_icon = "mdi:calendar-month"
-    _attr_device_class = SensorDeviceClass.GAS
     _attr_state_class = SensorStateClass.TOTAL
 
     def __init__(
@@ -526,7 +524,6 @@ class CurrentMonthCostSensor(GasBaseSensor):
 class CurrentMonthVolumeSensor(GasBaseSensor):
     """本月用气量传感器"""
     _attr_icon = "mdi:calendar-check"
-    _attr_device_class = SensorDeviceClass.GAS
     _attr_state_class = SensorStateClass.TOTAL
 
     def __init__(
@@ -541,7 +538,6 @@ class CurrentMonthVolumeSensor(GasBaseSensor):
 class RecentMonthlyUsageSensor(GasBaseSensor):
     """近31天累计用量传感器"""
     _attr_icon = "mdi:chart-line"
-    _attr_device_class = SensorDeviceClass.GAS
     _attr_state_class = SensorStateClass.TOTAL
 
     def __init__(
@@ -556,7 +552,6 @@ class RecentMonthlyUsageSensor(GasBaseSensor):
 class LastDayUsageSensor(GasBaseSensor):
     """最近一日用气量传感器"""
     _attr_icon = "mdi:calendar-today"
-    _attr_device_class = SensorDeviceClass.GAS
     _attr_state_class = SensorStateClass.TOTAL
 
     def __init__(
@@ -611,7 +606,6 @@ class RecentMonthlyCostSensor(GasBaseSensor):
 class YearlyVolumeSensor(GasBaseSensor):
     """今年用气量传感器"""
     _attr_icon = "mdi:chart-bar"
-    _attr_device_class = SensorDeviceClass.GAS
     _attr_state_class = SensorStateClass.TOTAL
 
     def __init__(
@@ -946,19 +940,21 @@ class GasCoordinator(DataUpdateCoordinator):
                             ATTR_KEY_LADDER_UNIT_PRICE: ladder_unit_price,
                         })
                     elif len(records) == 1:
-                        # 只有一个月的数据
+                        # 只有一个月的数据（2026-11 零售端月记录可能仅返回当月）
                         current_month = records[0]
                         current_month_volume = float(current_month.get("gasVolume", 0))
                         _, _, current_month_cost = calculate_cost_by_ladder(current_month_volume, ladder_config)
+                        current_ladder, ladder_unit_price, yearly_cost_calc = calculate_cost_by_ladder(yearly_volume, ladder_config)
 
                         account_data.update({
                             SUFFIX_MONTHLY_VOLUME: 0,
                             SUFFIX_MONTHLY_COST: 0,
+                            SUFFIX_CURRENT_MONTH_VOLUME: current_month_volume,
                             SUFFIX_CURRENT_MONTH_COST: current_month_cost,
-                            SUFFIX_YEARLY_VOLUME: current_month_volume,
-                            SUFFIX_YEARLY_COST: current_month_cost,
-                            ATTR_KEY_LADDER_STAGE: 1,
-                            ATTR_KEY_LADDER_UNIT_PRICE: ladder_config[0]["price"],
+                            SUFFIX_YEARLY_VOLUME: yearly_volume,
+                            SUFFIX_YEARLY_COST: yearly_cost_calc,
+                            ATTR_KEY_LADDER_STAGE: current_ladder,
+                            ATTR_KEY_LADDER_UNIT_PRICE: ladder_unit_price,
                         })
                     else:
                         account_data.update({
